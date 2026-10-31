@@ -161,9 +161,9 @@
             <div class="tab" data-category="학사공지">학사공지</div>
             <div class="tab" data-category="장학공지">장학공지</div>
             <div class="tab" data-category="채용공지">채용공지</div>
-            <div class="tab" data-category="입학공지">입학공지</div>
+            <div class="tab" data-category="입찰공지">입찰공지</div>
             <div class="tab" data-category="일반공지">일반공지</div>
-            <div class="tab" data-category="취업/창업">취업/창업</div>
+            <div class="tab" data-category="취업공지">취업공지</div>
         </div>
         
         <!-- 메인 콘텐츠 -->
@@ -178,7 +178,7 @@
     <div class="sidebar">
         <h3>바로가기</h3>
         <div class="sidebar-item" onclick="openLink('https://www.kku.ac.kr')">🏫 건국대 글로컬</div>
-        <div class="sidebar-item" onclick="openLink('https://portal.kku.ac.kr')">📚 학생포털</div>
+        <div class="sidebar-item" onclick="openLink('https://kis.kku.ac.kr/index.do')">📚 학생포털</div>
         <div class="sidebar-item" onclick="openLink('https://tls.kku.ac.kr')">💻 TLS</div>
         <div class="sidebar-item" onclick="openLink('https://library.kku.ac.kr')">📖 도서관</div>
     </div>
@@ -293,18 +293,83 @@
     </div>
 
     <script>
-        const API_BASE = 'http://3.34.129.253:8001/api';
+        const API_BASE = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+            ? 'http://localhost:8001/api'
+            : 'http://3.34.129.253:8001/api';
+
         let currentCategory = 'all';
         let allNotices = [];
         let currentPage = 1;
         const itemsPerPage = 10;
         let currentUser = null;
+        let noticeLookup = new Map();
 
         // 초기화
         function init() {
             checkLoginStatus();
             loadHome();
             setupEventListeners();
+        }
+
+        function rebuildNoticeLookup() {
+            noticeLookup = new Map(allNotices.map(notice => [notice.id, notice]));
+        }
+
+        function getFilteredNotices(notices = allNotices) {
+            if (currentCategory === 'all') {
+                return notices;
+            }
+
+            return notices.filter(notice => notice.category === currentCategory);
+        }
+
+        function paginateNotices(notices) {
+            const startIndex = (currentPage - 1) * itemsPerPage;
+            return notices.slice(startIndex, startIndex + itemsPerPage);
+        }
+
+        function renderNoticeRows(notices, showBookmark = false) {
+            return notices.map(notice => `
+                <tr class="table-row" onclick="viewNotice('${notice.id}')">
+                    <td class="title">
+                        ${showBookmark && currentUser ? `<span class="bookmark-btn" onclick="event.stopPropagation(); toggleBookmark('${notice.id}')" id="bookmark-${notice.id}" style="cursor: pointer; margin-right: 8px; font-size: 16px;">⭐</span>` : ''}
+                        ${notice.title}
+                    </td>
+                    <td class="author">${notice.writer || notice.department || '공지사항'}</td>
+                    <td class="date">${notice.date || '2025-11-03'}</td>
+                    <td class="views">${notice.views}</td>
+                </tr>
+            `).join('');
+        }
+
+        function renderNoticeTable(notices, options = {}) {
+            const {
+                prefixHTML = '',
+                showBookmark = false,
+                showPagination = false
+            } = options;
+            const rows = showPagination ? paginateNotices(notices) : notices;
+            const totalPages = Math.ceil(notices.length / itemsPerPage);
+
+            return `
+                ${prefixHTML}
+                <div class="table-container">
+                    <table>
+                        <thead class="table-header">
+                            <tr>
+                                <th style="width: 50%">제목</th>
+                                <th style="width: 15%">작성자</th>
+                                <th style="width: 15%">작성일</th>
+                                <th class="views" style="width: 10%">조회</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${renderNoticeRows(rows, showBookmark)}
+                        </tbody>
+                    </table>
+                </div>
+                ${showPagination ? generatePagination(totalPages, notices.length) : ''}
+            `;
         }
 
         // 이벤트 리스너 설정
@@ -335,6 +400,7 @@
                 
                 if (data.success) {
                     allNotices = flattenNotices(data.data);
+                    rebuildNoticeLookup();
                     displayHomeWithTeamIntro();
                 }
             } catch (error) {
@@ -378,8 +444,7 @@
         
         // 팀 소개와 함께 공지사항 표시
         function displayNoticesWithIntro(notices, introHTML) {
-            const filteredNotices = currentCategory === 'all' ? 
-                notices : notices.filter(notice => notice.category === currentCategory);
+            const filteredNotices = getFilteredNotices(notices);
             
             if (filteredNotices.length === 0) {
                 document.getElementById('content').innerHTML = introHTML + `
@@ -388,6 +453,17 @@
                         <p>해당 카테고리에 공지사항이 없습니다.</p>
                     </div>
                 `;
+                return;
+            }
+
+            {
+                const tableHTML = `
+                    <div class="main-content">
+                        ${renderNoticeTable(filteredNotices, { showBookmark: true, showPagination: true })}
+                    </div>
+                `;
+
+                document.getElementById('content').innerHTML = introHTML + tableHTML;
                 return;
             }
 
@@ -441,8 +517,9 @@
                             college,
                             department,
                             id: `${college}-${department}-${index}`,
-                            category: categorizeNotice(notice.title),
-                            views: Math.floor(Math.random() * 500) + 50
+                            category: notice.category || department || categorizeNotice(notice.title),
+                            writer: notice.writer || notice.department || department,
+                            views: notice.views ?? 0
                         });
                     });
                 }
@@ -455,15 +532,14 @@
             if (title.includes('수강') || title.includes('강의') || title.includes('학사')) return '학사공지';
             if (title.includes('장학')) return '장학공지';
             if (title.includes('채용') || title.includes('모집')) return '채용공지';
-            if (title.includes('입학') || title.includes('신입생')) return '입학공지';
-            if (title.includes('취업') || title.includes('창업') || title.includes('인턴')) return '취업/창업';
+            if (title.includes('입찰')) return '입찰공지';
+            if (title.includes('취업') || title.includes('창업') || title.includes('인턴')) return '취업공지';
             return '일반공지';
         }
 
         // 공지사항 표시
         function displayNotices(notices) {
-            const filteredNotices = currentCategory === 'all' ? 
-                notices : notices.filter(notice => notice.category === currentCategory);
+            const filteredNotices = getFilteredNotices(notices);
             
             if (filteredNotices.length === 0) {
                 document.getElementById('content').innerHTML = `
@@ -472,6 +548,13 @@
                         <p>해당 카테고리에 공지사항이 없습니다.</p>
                     </div>
                 `;
+                return;
+            }
+
+            {
+                document.getElementById('content').innerHTML = renderNoticeTable(filteredNotices, {
+                    showPagination: true
+                });
                 return;
             }
 
@@ -511,7 +594,7 @@
 
         // 공지사항 상세보기
         async function viewNotice(noticeId) {
-            const notice = allNotices.find(n => n.id === noticeId);
+            const notice = noticeLookup.get(noticeId);
             if (!notice) return;
             
             // 로딩 표시
@@ -541,7 +624,11 @@
                     headers: {
                         'Content-Type': 'application/json'
                     },
-                    body: JSON.stringify({ url: notice.link })
+                    body: JSON.stringify({
+                        url: notice.link,
+                        content_html: notice.content_html || '',
+                        content_text: notice.content_text || ''
+                    })
                 });
                 
                 const data = await response.json();
@@ -608,6 +695,17 @@
             `;
             
             // 마감일
+            if (summary.overview && summary.overview.length > 0) {
+                summaryHTML += `
+                    <div style="background: #f5fbf7; border: 1px solid #d8efe0; border-radius: 10px; padding: 18px 20px; margin-bottom: 24px;">
+                        <h4 style="color: #036B3F; margin: 0 0 12px 0;">핵심 요약</h4>
+                        <ul style="margin: 0; padding-left: 20px; color: #2f3b3a; line-height: 1.7;">
+                            ${summary.overview.map(item => `<li style="margin-bottom: 6px;">${item}</li>`).join('')}
+                        </ul>
+                    </div>
+                `;
+            }
+
             if (summary.deadline) {
                 summaryHTML += `
                     <div style="background: #fff3cd; border: 1px solid #ffeaa7; border-radius: 8px; padding: 16px;">
@@ -757,6 +855,17 @@
                 return;
             }
 
+            {
+                document.getElementById('content').innerHTML = renderNoticeTable(notices, {
+                    prefixHTML: `
+                        <div style="padding: 20px; border-bottom: 1px solid #e9ecef;">
+                            <h3>검색 결과: "${query}" (${notices.length}개)</h3>
+                        </div>
+                    `
+                });
+                return;
+            }
+
             const tableHTML = `
                 <div style="padding: 20px; border-bottom: 1px solid #e9ecef;">
                     <h3>검색 결과: "${query}" (${notices.length}개)</h3>
@@ -822,8 +931,7 @@
         
         // 페이지 변경
         function changePage(page) {
-            const filteredNotices = currentCategory === 'all' ? 
-                allNotices : allNotices.filter(notice => notice.category === currentCategory);
+            const filteredNotices = getFilteredNotices();
             const totalPages = Math.ceil(filteredNotices.length / itemsPerPage);
             
             if (page < 1 || page > totalPages) return;
@@ -1101,7 +1209,7 @@
                 return;
             }
             
-            const notice = allNotices.find(n => n.id === noticeId);
+            const notice = noticeLookup.get(noticeId);
             if (!notice) return;
             
             try {

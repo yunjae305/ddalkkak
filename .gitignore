@@ -41,3 +41,5 @@ deploy-simple.sh
 *-key.json
 firebase-key.json
 DDalKKak-Key.pem
+# Generated official notice cache
+official_notice_cache.json
